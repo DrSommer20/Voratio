@@ -54,7 +54,7 @@ form { display: grid; gap: .75rem; }
 .inline input { width: 5rem; margin: 0; }
 .row { display: flex; gap: .5rem; align-items: center; }
 .row .grow { flex: 1 1 9rem; width: auto; }
-.row > input:not(.short) { flex: 1; }
+.row > input:not(.short, .full) { flex: 1; }
 .row button { flex-shrink: 0; }
 .row button.grow { flex-shrink: 1; }
 .row .full { flex: 1 0 100%; }
