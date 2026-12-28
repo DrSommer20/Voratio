@@ -32,7 +32,8 @@ export async function lookup(db: Db, barcode: string): Promise<Product | null> {
   if (own) return { ...own, source: "eigene" };
 
   const base = process.env.OFF_BASE_URL ?? "https://world.openfoodfacts.org";
-  const fields = "product_name,product_name_de,product_quantity,product_quantity_unit,nutriments,categories_tags";
+  // Ohne "quantity" lässt die API product_quantity in dieser Kombination weg.
+  const fields = "product_name,product_name_de,quantity,product_quantity,product_quantity_unit,nutriments,categories_tags";
   const res = await fetch(`${base}/api/v2/product/${barcode}.json?fields=${fields}`, {
     headers: { "User-Agent": "PantryTracker/1.0" },
     signal: AbortSignal.timeout(8000),

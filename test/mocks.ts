@@ -28,10 +28,13 @@ export const claudeMock = (requests: any[], reply: (body: any) => { json: unknow
 
 export const offMock = () =>
   listen((req, res) => {
+    const fields = new URL(req.url!, "http://x").searchParams.get("fields")!.split(",");
+    // Wie das Original: Mengenangaben kommen nur, wenn auch "quantity" angefragt ist.
+    const size = fields.includes("quantity") ? { product_quantity: 1000, product_quantity_unit: "ml" } : {};
     const known = req.url!.includes("/4006381333931.json");
     res.writeHead(known ? 200 : 404, { "Content-Type": "application/json" });
     res.end(JSON.stringify(known
-      ? { status: 1, product: { product_name: "Milk", product_name_de: "Vollmilch 3,5 %", product_quantity: "1000", product_quantity_unit: "ml", nutriments: { "energy-kcal_100g": 64 }, categories_tags: ["en:dairies"] } }
+      ? { status: 1, product: { product_name: "Milk", product_name_de: "Vollmilch 3,5 %", ...size, nutriments: { "energy-kcal_100g": 64 }, categories_tags: ["en:dairies"] } }
       : { status: 0 }));
   });
 
