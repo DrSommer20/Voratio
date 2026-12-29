@@ -1,5 +1,5 @@
 // Artikel erfassen: per Kamera, Foto, Barcode-Nummer oder von Hand – alles in einem Dialog.
-import { LOCATIONS, UNITS, actions, api, dialog, el, html, options, toast } from "./lib.js";
+import { LOCATIONS, UNITS, actions, addDays, api, daysLeft, dialog, el, html, options, today, toast } from "./lib.js";
 
 const FORMATS = ["EAN13", "EAN8", "UPCA", "UPCE"];
 
@@ -8,6 +8,60 @@ async function decode(image) {
   const found = await ZXingWASM.readBarcodes(image, { formats: FORMATS, tryHarder: true, maxNumberOfSymbols: 1 });
   return found.find((r) => r.isValid && /^\d{8,14}$/.test(r.text))?.text ?? null;
 }
+
+const hasCamera = () => !!navigator.mediaDevices?.getUserMedia;
+
+/** Kamera, Foto und Nummerneingabe; `bindScanner` macht die Teile lebendig. */
+const scannerMarkup = () => html`
+  ${hasCamera() ? html`<div class="viewer"><video playsinline muted></video><i></i></div>`
+    : html`<p class="hint">Die Live-Kamera braucht eine HTTPS-Verbindung. Fotografiere den Barcode stattdessen oder tippe die Nummer ein.</p>`}
+  <div class="row wrap">
+    <label class="button">Stattdessen Foto aufnehmen<input type="file" accept="image/*" capture="environment" hidden></label>
+    <form class="row full" data-code>
+      <input name="code" inputmode="numeric" pattern="[0-9]{8,14}" placeholder="Barcode-Nummer" aria-label="Barcode-Nummer" title="8 bis 14 Ziffern" required>
+      <button>Suchen</button>
+    </form>
+  </div>`;
+
+function bindScanner(d, onCode) {
+  d.querySelector("[data-code]").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const code = e.target.code.value;
+    e.target.reset();
+    onCode(code);
+  });
+  d.querySelector("[type=file]").addEventListener("change", async (e) => {
+    const file = e.target.files[0];
+    e.target.value = "";
+    if (!file) return;
+    try {
+      const code = await decode(file);
+      if (code) onCode(code);
+      else toast("Kein Barcode erkannt. Geh näher heran oder tippe die Nummer ein.");
+    } catch {
+      toast("Das Foto konnte nicht gelesen werden.");
+    }
+  });
+  if (hasCamera()) startCamera(d, onCode);
+}
+
+/** Einen einzelnen Barcode scannen; der Dialog schließt, sobald onCode true liefert. */
+export function scanOnce(title, onCode) {
+  const d = dialog(title, scannerMarkup());
+  bindScanner(d, (code) => {
+    if (!d.open) return;
+    navigator.vibrate?.(60);
+    if (onCode(code)) d.close();
+  });
+}
+
+const PRESETS = [["+3 Tage", 3], ["+1 Woche", 7], ["+1 Monat", 30], ["+1 Jahr", 365]];
+/** Knöpfe, die das Datumsfeld im selben Formular setzen (siehe expiryAction). */
+export const expiryChips = () => html`<div class="chips full" role="group" aria-label="Haltbarkeit ab heute">
+  ${PRESETS.map(([label, days]) => html`<button type="button" data-do="expiry" data-days="${days}">${label}</button>`)}</div>`;
+export const expiryAction = ({ days }, b) => {
+  b.closest("fieldset, form").querySelector("[name=expires]").value = addDays(today(), Number(days));
+};
 
 function card(r) {
   return el(html`<fieldset class="card stock" data-barcode="${r.barcode}">
@@ -23,6 +77,7 @@ function card(r) {
       <label>Haltbar bis<input name="expires" type="date" value="${r.expires}"></label>
       <label>Ort<select name="location">${options(LOCATIONS, r.location ?? "Kühlschrank")}</select></label>
       <label>kcal/100 g·ml<input name="kcal100" type="number" inputmode="decimal" min="0" max="1000" step="any" value="${r.kcal100}"></label>
+      ${expiryChips()}
     </div>
   </fieldset>`);
 }
@@ -32,18 +87,8 @@ const field = (c, name) => c.querySelector(`[name=${name}]`);
  * @param {{camera?: boolean, rows?: object[], shoppingIds?: number[], done: () => void}} opts
  */
 export function addItems({ camera = false, rows = [], shoppingIds = [], done }) {
-  const live = camera && !!navigator.mediaDevices?.getUserMedia;
   const d = dialog(camera ? "Einkauf scannen" : "Artikel hinzufügen", html`
-    ${camera && html`
-      ${live ? html`<div class="viewer"><video playsinline muted></video><i></i></div>`
-        : html`<p class="hint">Die Live-Kamera braucht eine HTTPS-Verbindung. Fotografiere den Barcode stattdessen oder tippe die Nummer ein.</p>`}
-      <div class="row wrap">
-        <label class="button">Stattdessen Foto aufnehmen<input type="file" accept="image/*" capture="environment" hidden></label>
-        <form class="row full" data-code>
-          <input name="code" inputmode="numeric" pattern="[0-9]{8,14}" placeholder="Barcode-Nummer" aria-label="Barcode-Nummer" title="8 bis 14 Ziffern" required>
-          <button>Suchen</button>
-        </form>
-      </div>`}
+    ${camera && scannerMarkup()}
     <form data-items>
       <div data-list></div>
       <div class="bar">
@@ -78,6 +123,8 @@ export function addItems({ camera = false, rows = [], shoppingIds = [], done }) 
           if (!f.dataset.touched && p[k] != null) f.value = p[k];
         }
         note.textContent = "";
+        if (p.days > 0)
+          c.querySelector(".chips").prepend(el(html`<button type="button" class="last" data-do="expiry" data-days="${p.days}">Wie zuletzt (+${p.days} ${p.days === 1 ? "Tag" : "Tage"})</button>`));
       } else {
         note.textContent = `Barcode ${code} ist unbekannt. Einmal benennen, dann merkt Voratio ihn sich.`;
       }
@@ -89,25 +136,8 @@ export function addItems({ camera = false, rows = [], shoppingIds = [], done }) 
   list.addEventListener("input", (e) => { e.target.dataset.touched = "1"; });
   actions(d, {
     blank: () => field(add({}), "name").focus(),
+    expiry: expiryAction,
     remove: (_, b) => b.closest("fieldset").remove(),
-  });
-  // Eigener Handler statt onSubmit: Mehrfachscans dürfen sich überlappen.
-  d.querySelector("[data-code]")?.addEventListener("submit", (e) => {
-    e.preventDefault();
-    scanned(e.target.code.value);
-    e.target.reset();
-  });
-  d.querySelector("[type=file]")?.addEventListener("change", async (e) => {
-    const file = e.target.files[0];
-    e.target.value = "";
-    if (!file) return;
-    try {
-      const code = await decode(file);
-      if (code) scanned(code);
-      else toast("Kein Barcode erkannt. Geh näher heran oder tippe die Nummer ein.");
-    } catch {
-      toast("Das Foto konnte nicht gelesen werden.");
-    }
   });
   d.querySelector("[data-items]").addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -124,6 +154,7 @@ export function addItems({ camera = false, rows = [], shoppingIds = [], done }) 
             name: v("name"), amount: Number(v("amount")) * Number(v("count")), packAmount: Number(v("amount")), unit: v("unit"),
             location: v("location"), expires: v("expires") || null, kcal100: v("kcal100") === "" ? null : Number(v("kcal100")),
             barcode: c.dataset.barcode || null,
+            shelfDays: v("expires") && daysLeft(v("expires")) >= 0 ? Math.min(5000, daysLeft(v("expires"))) : null,
           };
         }),
       });
@@ -137,7 +168,7 @@ export function addItems({ camera = false, rows = [], shoppingIds = [], done }) 
     }
   });
 
-  if (live) startCamera(d, scanned);
+  if (camera) bindScanner(d, scanned);
 }
 
 async function startCamera(d, onCode) {

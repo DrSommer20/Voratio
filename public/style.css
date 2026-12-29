@@ -106,3 +106,7 @@ dialog .bar { background: var(--bg); bottom: calc(-1rem - env(safe-area-inset-bo
 @media (prefers-reduced-motion: reduce) { .busy::before { animation-duration: 4s; } }
 #toast { position: fixed; left: 50%; bottom: calc(5.5rem + env(safe-area-inset-bottom)); translate: -50% 0; background: var(--ink); color: var(--bg); padding: .7rem 1.1rem; border-radius: .7rem; opacity: 0; pointer-events: none; transition: opacity .2s; max-width: 90vw; z-index: 5; }
 #toast.on { opacity: 1; }
+.chips { display: flex; flex-wrap: wrap; gap: .4rem; }
+.chips.full { grid-column: 1 / -1; }
+.chips button { padding: .4rem .8rem; border-radius: 2rem; font-weight: 500; font-size: .92rem; }
+.chips .last { border-color: var(--brand); color: var(--brand); font-weight: 650; }

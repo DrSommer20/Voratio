@@ -59,7 +59,10 @@ export function createApp(db: Db, password?: string) {
   app.use("/vendor/zxing.js", express.static(path("../node_modules/zxing-wasm/dist/iife/reader/index.js")));
   app.use("/vendor/zxing_reader.wasm", express.static(path("../node_modules/zxing-wasm/dist/reader/zxing_reader.wasm")));
 
-  const items = () => db.all<Item>("SELECT * FROM items ORDER BY expires IS NULL, expires, name COLLATE NOCASE");
+  // pack: Inhalt einer einzelnen Packung, sofern über den Barcode bekannt.
+  const items = () => db.all<Item & { pack: number | null }>(`
+    SELECT i.*, p.amount AS pack FROM items i LEFT JOIN products p ON p.barcode = i.barcode AND p.unit = i.unit
+    ORDER BY i.expires IS NULL, i.expires, i.name COLLATE NOCASE`);
   const settings = () => Settings.parse(JSON.parse(db.get<{ json: string }>("SELECT json FROM settings")?.json ?? "{}"));
   const recipeOf = (row: { json: string }) => JSON.parse(row.json) as StoredRecipe;
   const addRecipe = (r: StoredRecipe, saved = 0) =>
@@ -80,20 +83,23 @@ export function createApp(db: Db, password?: string) {
     }
   };
 
-  // Mehrere Artikel auf einmal. packAmount ist die Menge einer Packung und wird je Barcode gemerkt.
+  // Mehrere Artikel auf einmal. packAmount (Menge einer Packung) und shelfDays (Haltbarkeit ab heute)
+  // werden je Barcode gemerkt.
   // shoppingIds: Einträge der Einkaufsliste, die damit erledigt sind.
   const Batch = z.object({
-    items: z.array(ItemInput.extend({ packAmount: z.number().positive().optional() })).min(1).max(200),
+    items: z.array(ItemInput.extend({ packAmount: z.number().positive().optional(), shelfDays: z.number().int().min(0).max(5000).nullable().default(null) })).min(1).max(200),
     shoppingIds: z.array(z.number().int()).default([]),
   });
   app.post("/api/items", (req, res) => {
     const batch = Batch.parse(req.body);
     db.tx(() => {
-      for (const { packAmount, ...i } of batch.items) {
+      for (const { packAmount, shelfDays, ...i } of batch.items) {
         saveItem(i);
         if (i.barcode)
-          db.run("INSERT OR REPLACE INTO products (barcode, name, amount, unit, location, kcal100) VALUES (?,?,?,?,?,?)",
-            i.barcode, i.name, packAmount ?? i.amount, i.unit, i.location, i.kcal100);
+          db.run(`INSERT INTO products (barcode, name, amount, unit, location, kcal100, days) VALUES (?,?,?,?,?,?,?)
+            ON CONFLICT (barcode) DO UPDATE SET name = excluded.name, amount = excluded.amount, unit = excluded.unit,
+              location = excluded.location, kcal100 = excluded.kcal100, days = COALESCE(excluded.days, days)`,
+            i.barcode, i.name, packAmount ?? i.amount, i.unit, i.location, i.kcal100, shelfDays);
       }
       for (const id of batch.shoppingIds) db.run("DELETE FROM shopping WHERE id = ?", id);
     });
@@ -105,6 +111,23 @@ export function createApp(db: Db, password?: string) {
   });
   app.delete("/api/items/:id", (req, res) => {
     db.run("DELETE FROM items WHERE id = ?", Id.parse(req.params.id));
+    res.json(items());
+  });
+
+  /** Ohne Rezept entnehmen, optional mit Eintrag ins Kalorientagebuch. */
+  const Take = z.object({ amount: z.number().positive(), log: LogInput.omit({ name: true }).nullable().default(null) });
+  app.post("/api/items/:id/take", (req, res) => {
+    const id = Id.parse(req.params.id);
+    const { amount, log } = Take.parse(req.body);
+    db.tx(() => {
+      const item = db.get<Item>("SELECT * FROM items WHERE id = ?", id);
+      if (!item) throw notFound();
+      const left = Math.round((item.amount - amount) * 1000) / 1000;
+      if (left < 0) throw new HttpError(409, "So viel ist nicht mehr da.");
+      if (left > 0) db.run("UPDATE items SET amount = ? WHERE id = ?", left, id);
+      else db.run("DELETE FROM items WHERE id = ?", id);
+      if (log) db.run("INSERT INTO log (date, name, kcal) VALUES (?,?,?)", log.date, item.name, log.kcal);
+    });
     res.json(items());
   });
 

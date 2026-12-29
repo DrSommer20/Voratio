@@ -1,7 +1,8 @@
 import type { Db } from "./db.ts";
 import type { ItemInput } from "./schemas.ts";
 
-export type Product = Omit<ItemInput, "expires"> & { source: "eigene" | "openfoodfacts" };
+/** `days`: wie lange der letzte Kauf haltbar war. */
+export type Product = Omit<ItemInput, "expires"> & { days: number | null; source: "eigene" | "openfoodfacts" };
 
 const has = (tags: string[], ...needles: string[]) => needles.some((n) => tags.includes(`en:${n}`));
 
@@ -23,6 +24,7 @@ export function fromOpenFoodFacts(barcode: string, p: any): Product | null {
         ? "Kühlschrank"
         : "Vorratsschrank",
     kcal100: p.nutriments?.["energy-kcal_100g"] != null && kcal >= 0 && kcal <= 1000 ? Math.round(kcal) : null,
+    days: null,
     source: "openfoodfacts",
   };
 }
